@@ -138,6 +138,104 @@ def test_url_from_scope():
     assert u == "https://example.org/path/to/somewhere?abc=123"
     assert repr(u) == "URL('https://example.org/path/to/somewhere?abc=123')"
 
+    u = URL(
+        scope={
+            "scheme": "http",
+            "path": "/some/path",
+            "query_string": b"",
+            "headers": [(b"host", b"example.com:000080")],
+        }
+    )
+    assert u == "http://example.com:000080/some/path"
+    assert u.port == 80
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param(b"foo/?x=", id="question-mark"),
+        pytest.param(b"foo/#", id="hash"),
+        pytest.param(b"foo/bar", id="slash"),
+        pytest.param(b"user@foo", id="at-sign"),
+        pytest.param(b"foo\\bar", id="backslash"),
+        pytest.param(b"foo bar", id="space"),
+        pytest.param(b"foo:65536", id="port-out-of-range"),
+        pytest.param(b"foo:100000", id="port-too-long"),
+        pytest.param(b"[:::]", id="invalid-ipv6"),
+        pytest.param(b"[::ffff:999.999.999.999]", id="invalid-ipv4-mapped-ipv6"),
+        pytest.param(b"[V1.foo]", id="uppercase-ipvfuture"),
+    ],
+)
+def test_url_from_scope_with_invalid_host(host):
+    """An invalid Host header should be ignored, falling back to the server tuple."""
+    u = URL(
+        scope={
+            "scheme": "http",
+            "server": ("example.com", 80),
+            "path": "/admin",
+            "query_string": b"",
+            "headers": [(b"host", host)],
+        }
+    )
+    assert u.path == "/admin"
+    assert u.netloc == "example.com"
+
+
+@pytest.mark.parametrize(
+    ("server", "expected_netloc"),
+    [
+        (("::1", 80), "[::1]"),
+        (("::1", 8000), "[::1]:8000"),
+    ],
+)
+def test_url_from_scope_with_ipv6_server(server, expected_netloc):
+    u = URL(
+        scope={
+            "scheme": "http",
+            "server": server,
+            "path": "/admin",
+            "query_string": b"",
+            "headers": [(b"host", b"[:::]")],
+        }
+    )
+    assert u.hostname == "::1"
+    assert u.netloc == expected_netloc
+
+
+def test_url_from_scope_with_ipvfuture():
+    u = URL(
+        scope={
+            "scheme": "http",
+            "path": "/admin",
+            "query_string": b"",
+            "headers": [(b"host", b"[v1.foo]")],
+        }
+    )
+    assert u.hostname == "v1.foo"
+    assert u.netloc == "[v1.foo]"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param([], id="no-host"),
+        pytest.param([(b"host", b"foo/?x=")], id="invalid-host"),
+    ],
+)
+def test_url_from_scope_unix_socket_server(headers):
+    u = URL(
+        scope={
+            "scheme": "http",
+            "server": ("/run/app.sock", None),
+            "path": "/items",
+            "query_string": b"",
+            "headers": headers,
+        }
+    )
+    assert u == "/items"
+    assert u.path == "/items"
+    assert u.netloc == ""
+
 
 def test_headers():
     h = Headers(raw=[(b"a", b"123"), (b"a", b"456"), (b"b", b"789")])

@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from shlex import shlex
 from urllib.parse import SplitResult, parse_qsl, urlencode, urlsplit
 
+from starlette._utils import parse_host_header
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Scope
 
@@ -40,12 +41,15 @@ class URL:
                     host_header = value.decode("latin-1")
                     break
 
-            if host_header is not None:
-                url = f"{scheme}://{host_header}{path}"
-            elif server is None:
+            parsed_host = parse_host_header(host_header)
+            if parsed_host is not None and parsed_host.is_valid_port:
+                url = f"{scheme}://{parsed_host.authority}{path}"
+            elif server is None or server[1] is None:
                 url = path
             else:
                 host, port = server
+                if ":" in host and not host.startswith("["):
+                    host = f"[{host}]"
                 default_port = {"http": 80, "https": 443, "ws": 80, "wss": 443}[scheme]
                 if port == default_port:
                     url = f"{scheme}://{host}{path}"

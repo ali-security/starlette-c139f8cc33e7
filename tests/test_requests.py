@@ -25,6 +25,22 @@ def test_request_url(test_client_factory):
     assert response.json() == {"method": "GET", "url": "https://example.org:123/"}
 
 
+@pytest.mark.parametrize(
+    "host",
+    ["testserver/abc?bar=", "testserver/abc#", "evil.com@testserver/abc?"],
+)
+def test_request_url_path_ignores_malformed_host(test_client_factory, host):
+    async def app(scope, receive, send):
+        request = Request(scope, receive)
+        data = {"path": request.url.path, "url": str(request.url)}
+        response = JSONResponse(data)
+        await response(scope, receive, send)
+
+    client = test_client_factory(app)
+    response = client.get("/foo", headers={"host": host})
+    assert response.json() == {"path": "/foo", "url": "http://testserver/foo"}
+
+
 def test_request_query_params(test_client_factory):
     async def app(scope, receive, send):
         request = Request(scope, receive)

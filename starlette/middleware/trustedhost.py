@@ -1,5 +1,6 @@
 import typing
 
+from starlette._utils import parse_host_header
 from starlette.datastructures import URL, Headers
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -35,7 +36,14 @@ class TrustedHostMiddleware:
             return
 
         headers = Headers(scope=scope)
-        host = headers.get("host", "").split(":")[0]
+        parsed_host = parse_host_header(headers.get("host"))
+        if parsed_host is None:
+            await PlainTextResponse("Invalid host header", status_code=400)(
+                scope, receive, send
+            )
+            return
+        host = parsed_host.host
+
         is_valid_host = False
         found_www_redirect = False
         for pattern in self.allowed_hosts:
