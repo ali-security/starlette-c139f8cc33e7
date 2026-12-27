@@ -1,3 +1,4 @@
+import codecs
 import os
 import threading
 import typing
@@ -648,13 +649,77 @@ async def test_urlencoded_limits_stop_parsing_within_a_single_chunk():
 
 
 def test_user_safe_decode_helper():
-    result = _user_safe_decode(b"\xc4\x99\xc5\xbc\xc4\x87", "utf-8")
+    result = _user_safe_decode(b"\xc4\x99\xc5\xbc\xc4\x87")
     assert result == "ężć"
 
 
-def test_user_safe_decode_ignores_wrong_charset():
-    result = _user_safe_decode(b"abc", "latin-8")
-    assert result == "abc"
+def test_user_safe_decode_falls_back_to_latin_1():
+    result = _user_safe_decode(b"\xe9")
+    assert result == "é"
+
+
+@pytest.mark.parametrize(
+    "charset,value,expected",
+    [
+        ("utf-8", b"\xc4\x99\xc5\xbc\xc4\x87", "ężć"),
+        ("utf-8", b"\xe9", "é"),
+        ("latin-1", b"\xc4\x99\xc5\xbc\xc4\x87", "ężć"),
+        ("invalid-charset", b"\xe9", "é"),
+    ],
+)
+def test_multipart_request_decodes_charset(
+    charset, value, expected, test_client_factory
+):
+    content = (
+        b'--boundary\r\nContent-Disposition: form-data; name="value"\r\n\r\n'
+        + value
+        + b"\r\n--boundary--\r\n"
+    )
+    client = test_client_factory(app)
+    response = client.post(
+        "/",
+        content=content,
+        headers={
+            "Content-Type": f"multipart/form-data; charset={charset}; boundary=boundary"
+        },
+    )
+    assert response.status_code == 200
+    assert response.json() == {"value": expected}
+
+
+def test_multipart_request_ignores_charset(test_client_factory):
+    charset = "starlette-test-invalid-charset"
+    search_codec = mock.Mock(return_value=None)
+
+    def search_codec_while_active(encoding):
+        # codecs.unregister() is only available on Python 3.10+, so the search
+        # function stays registered and only records lookups during the request.
+        if active:
+            return search_codec(encoding)
+        return None
+
+    content = (
+        b'--boundary\r\nContent-Disposition: form-data; name="one"\r\n\r\none\r\n'
+        b'--boundary\r\nContent-Disposition: form-data; name="two"\r\n\r\ntwo\r\n'
+        b"--boundary--\r\n"
+    )
+    codecs.register(search_codec_while_active)
+    active = True
+    try:
+        client = test_client_factory(app)
+        response = client.post(
+            "/",
+            content=content,
+            headers={
+                "Content-Type": f"multipart/form-data; charset={charset}; boundary=boundary"
+            },
+        )
+    finally:
+        active = False
+
+    assert response.status_code == 200
+    assert response.json() == {"one": "one", "two": "two"}
+    search_codec.assert_not_called()
 
 
 @pytest.mark.parametrize(
