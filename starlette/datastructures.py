@@ -41,23 +41,26 @@ class URL:
                     host_header = value.decode("latin-1")
                     break
 
+            netloc: typing.Optional[str]
             parsed_host = parse_host_header(host_header)
             if parsed_host is not None and parsed_host.is_valid_port:
-                url = f"{scheme}://{parsed_host.authority}{path}"
+                netloc = parsed_host.authority
             elif server is None or server[1] is None:
-                url = path
+                netloc = None
             else:
                 host, port = server
                 if ":" in host and not host.startswith("["):
                     host = f"[{host}]"
                 default_port = {"http": 80, "https": 443, "ws": 80, "wss": 443}[scheme]
-                if port == default_port:
-                    url = f"{scheme}://{host}{path}"
-                else:
-                    url = f"{scheme}://{host}:{port}{path}"
+                netloc = host if port == default_port else f"{host}:{port}"
 
-            if query_string:
-                url += "?" + query_string.decode()
+            query = query_string.decode()
+            if netloc is not None:
+                url = SplitResult(
+                    scheme=scheme, netloc=netloc, path=path, query=query, fragment=""
+                ).geturl()
+            else:
+                url = f"{path}?{query}" if query else path
         elif components:
             assert not url, 'Cannot set both "url" and "**components".'
             url = URL("").replace(**components).components.geturl()
